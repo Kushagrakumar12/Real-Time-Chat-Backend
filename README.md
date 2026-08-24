@@ -1,6 +1,6 @@
 # 🚀 Real-Time Chat Backend
 
-[![CI](https://github.com/kushagrakumar/Real-Time-Chat-Backend/actions/workflows/ci.yml/badge.svg)](https://github.com/kushagrakumar/Real-Time-Chat-Backend/actions/workflows/ci.yml)
+[![CI](https://github.com/Kushagrakumar12/Real-Time-Chat-Backend/actions/workflows/ci.yml/badge.svg)](https://github.com/Kushagrakumar12/Real-Time-Chat-Backend/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](https://www.typescriptlang.org/)
@@ -182,7 +182,7 @@ Consequences that are enforced and tested:
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/kushagrakumar/Real-Time-Chat-Backend.git
+git clone https://github.com/Kushagrakumar12/Real-Time-Chat-Backend.git
 cd Real-Time-Chat-Backend
 
 # 2. Build and start app + PostgreSQL + Redis
