@@ -251,11 +251,11 @@ curl http://localhost:3000/health
 curl http://localhost:3000/health/ready
 
 # REST smoke test — 21 assertions across auth, workspaces, channels, history
-node scripts/test-api.js
+node scripts/test-api.js          # or: npm run smoke:rest
 
 # Realtime smoke test — 14 assertions across handshake, presence, fan-out,
 # persistence, typing indicators and access control
-node scripts/socket-test.js
+node scripts/socket-test.js       # or: npm run smoke:ws
 ```
 
 Both scripts **assert** and exit non-zero on the first broken expectation, so
