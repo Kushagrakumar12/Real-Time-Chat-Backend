@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+package-lock.json
+prisma/migrations
+.env
+.env.*
+
+# Untracked personal notes — not part of the published repo
+NOTES.md
+PROJECT_REFERENCE.md

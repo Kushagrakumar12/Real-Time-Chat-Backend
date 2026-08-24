@@ -1,0 +1,28 @@
+# Dependencies (reinstalled inside the image)
+node_modules
+
+# Build output (recompiled inside the image)
+dist
+
+# Env files — never bake secrets into an image
+.env
+.env.*
+!.env.example
+
+# Version control / IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# Local infra & logs
+docker-compose.yml
+*.log
+npm-debug.log*
+
+# Tests & CI (not needed in the runtime image)
+coverage
+.github
+
+# OS cruft
+.DS_Store

@@ -1,0 +1,149 @@
+// ============================================
+// PRISMA SCHEMA — Database Models
+// ============================================
+// This file defines the shape of your database tables.
+// Think of each "model" as a table in PostgreSQL.
+// Prisma reads this and generates TypeScript code
+// so you can interact with the DB in a type-safe way.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER — Represents a registered user
+// ============================================
+model User {
+  id        String   @id @default(uuid())  // Unique ID (UUID is better than auto-increment for distributed systems)
+  email     String   @unique               // No two users can have same email
+  username  String   @unique               // Display name, must be unique
+  password  String                         // Hashed password (NEVER store plain text!)
+  avatarUrl String?                        // Optional profile picture URL
+  createdAt DateTime @default(now())       // Auto-set when user is created
+  updatedAt DateTime @updatedAt            // Auto-updated on every change
+
+  // Relationships: A user can belong to many workspaces and send many messages
+  workspaceMembers WorkspaceMember[]
+  channelMembers   ChannelMember[]
+  messages         Message[]
+
+  @@map("users")  // The actual table name in PostgreSQL will be "users"
+}
+
+// ============================================
+// WORKSPACE — Like a Slack workspace (e.g., "My Company")
+// ============================================
+model Workspace {
+  id          String   @id @default(uuid())
+  name        String                        // e.g., "Engineering Team"
+  description String?                       // Optional description
+  inviteCode  String   @unique @default(uuid()) // Unique code to invite others
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relationships
+  members  WorkspaceMember[]
+  channels Channel[]
+
+  @@map("workspaces")
+}
+
+// ============================================
+// WORKSPACE MEMBER — Junction table (User <-> Workspace)
+// ============================================
+// Why a separate table? Because the relationship is many-to-many:
+// - One user can be in multiple workspaces
+// - One workspace can have multiple users
+// - We also need to store the ROLE (admin vs member)
+model WorkspaceMember {
+  id        String   @id @default(uuid())
+  role      Role     @default(MEMBER)       // ADMIN or MEMBER
+  createdAt DateTime @default(now())
+
+  // Foreign keys (links to other tables)
+  userId      String
+  workspaceId String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])  // A user can only be a member once per workspace
+  @@map("workspace_members")
+}
+
+// ============================================
+// CHANNEL — Like #general, #random in Slack
+// ============================================
+model Channel {
+  id          String   @id @default(uuid())
+  name        String                        // e.g., "general"
+  description String?
+  isPrivate   Boolean  @default(false)      // Public channels vs private
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Foreign key — every channel belongs to one workspace
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  // Relationships
+  messages Message[]
+  members  ChannelMember[]
+
+  @@unique([workspaceId, name])  // Channel names must be unique within a workspace
+  @@map("channels")
+}
+
+// ============================================
+// CHANNEL MEMBER — Junction table (User <-> Channel)
+// ============================================
+// Public channels are implicitly accessible to every workspace member, so
+// they don't strictly need rows here. PRIVATE channels do: a user can only
+// read/post in a private channel if they have a ChannelMember row for it.
+// The channel creator is added automatically; workspace admins and existing
+// members can invite others.
+model ChannelMember {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  channelId String
+  userId    String
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])  // A user is a member of a channel at most once
+  @@index([userId])
+  @@map("channel_members")
+}
+
+// ============================================
+// MESSAGE — A chat message in a channel
+// ============================================
+model Message {
+  id        String   @id @default(uuid())
+  content   String                          // The message text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Foreign keys
+  channelId String
+  userId    String
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Indexes speed up queries. We'll often query messages by channel + time
+  @@index([channelId, createdAt])
+  @@map("messages")
+}
+
+// ============================================
+// ENUMS — Fixed set of allowed values
+// ============================================
+enum Role {
+  ADMIN
+  MEMBER
+}

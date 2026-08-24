@@ -1,0 +1,96 @@
+# ============================================
+# DOCKER COMPOSE — Full local stack (app + PostgreSQL + Redis)
+# ============================================
+# Brings up the entire backend the way it runs in production:
+#   • postgres — primary datastore (users, workspaces, channels, messages)
+#   • redis    — cache, presence, rate-limit store, Socket.IO pub/sub adapter
+#   • app      — the Node.js API + WebSocket server (built from ./Dockerfile)
+#
+# Usage:
+#   docker compose up -d --build   (build + start in background)
+#   docker compose logs -f app     (tail the app logs)
+#   docker compose down            (stop everything)
+#   docker compose down -v         (stop + wipe data volumes)
+#
+# Healthchecks make `depends_on: condition: service_healthy` meaningful:
+# the app only starts once postgres and redis actually accept connections.
+
+services:
+  # ---- PostgreSQL ----
+  postgres:
+    image: postgres:16-alpine
+    container_name: chat_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: chatapp
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d chatapp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ---- Redis ----
+  redis:
+    image: redis:7-alpine
+    container_name: chat_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ---- Application (API + WebSockets) ----
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chat_app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Service names (postgres/redis) resolve on the compose network.
+      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/chatapp?schema=public"
+      REDIS_URL: "redis://redis:6379"
+      # Strong, non-default secret so the production fail-fast check passes.
+      # OVERRIDE THIS for any real deployment (e.g. via an .env file or secret).
+      JWT_SECRET: "${JWT_SECRET:-local-dev-only-please-override-with-64-hex-chars-000000000000}"
+      JWT_EXPIRES_IN: "7d"
+      CORS_ORIGIN: "${CORS_ORIGIN:-*}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+    ports:
+      - "3000:3000"
+    healthcheck:
+      # Readiness endpoint returns 200 only when DB + Redis are reachable.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3000/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+# Named volumes — Docker manages these storage locations
+volumes:
+  postgres_data:
+  redis_data:

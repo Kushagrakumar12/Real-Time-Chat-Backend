@@ -1,0 +1,193 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # A new push to the same branch makes the in-flight run obsolete.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Lint, typecheck, test
+    runs-on: ubuntu-latest
+
+    # Real Postgres and Redis, not mocks — the integration suite talks to both.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: chatapp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      # The test harness pins these itself (tests/setup/testEnv.ts), but the
+      # Prisma CLI in globalSetup reads TEST_DATABASE_URL from here.
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/chatapp_test?schema=public
+      TEST_REDIS_URL: redis://localhost:6379
+      # Needed only so `prisma generate` has a value to parse.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/chatapp_test?schema=public
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Integration tests
+        run: npm run test:integration
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: chat-app:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-test the image
+        # The image must at minimum start and refuse to boot without config.
+        # A missing JWT_SECRET has to fail fast, not boot with a fallback.
+        run: |
+          set -e
+          if docker run --rm -e DATABASE_URL=postgresql://x/y -e NODE_ENV=production \
+               --entrypoint node chat-app:ci dist/server.js 2>&1 | tee /tmp/out; then
+            echo "::error::Server started without JWT_SECRET — env validation is not failing fast"
+            exit 1
+          fi
+          grep -q "Invalid environment configuration" /tmp/out
+          echo "✅ Image fails fast on invalid configuration"
+
+  e2e:
+    name: End-to-end (production mode, real stack)
+    runs-on: ubuntu-latest
+    # WHY THIS JOB EXISTS
+    # The Jest suites run with NODE_ENV=test, where the rate limiters are skipped
+    # and fall back to the in-memory store. That left the Redis store path with
+    # zero coverage in the one mode that matters — and a bug hid there: the store
+    # issued SCRIPT LOAD at import time, before connectRedis(), rate-limit-redis
+    # cached the rejected promise, and every /api/* request returned 500 for the
+    # life of the process. Nothing in unit or integration testing could see it.
+    #
+    # This job boots the real image with NODE_ENV=production against real Postgres
+    # and Redis, then drives the assertive smoke scripts over HTTP and WebSocket.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start the stack
+        env:
+          # Strong, ephemeral secret so the production fail-fast check passes.
+          JWT_SECRET: ${{ github.sha }}${{ github.run_id }}${{ github.run_attempt }}
+        run: docker compose up -d --build
+
+      - name: Wait for the app to report ready
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000/health/ready > /tmp/ready.json 2>/dev/null; then
+              cat /tmp/ready.json; echo; echo "✅ ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::App never became ready"
+          docker compose logs
+          exit 1
+
+      - name: Assert a clean boot
+        # The rate-limit store must not throw during startup. This is the exact
+        # signature of the regression described above.
+        run: |
+          if docker compose logs app | grep -q "ClientClosedError"; then
+            echo "::error::Redis command issued before the client was ready"
+            docker compose logs app
+            exit 1
+          fi
+          echo "✅ No premature Redis commands during boot"
+
+      - name: REST smoke test
+        run: node scripts/test-api.js
+
+      - name: WebSocket smoke test
+        run: node scripts/socket-test.js
+
+      - name: Assert rate-limit counters landed in Redis
+        # Proves the limiters are actually backed by Redis in production mode,
+        # rather than silently degrading to per-process memory.
+        run: |
+          keys=$(docker compose exec -T redis redis-cli --scan --pattern 'rl:*' | wc -l)
+          echo "rl:* keys in Redis: $keys"
+          if [ "$keys" -lt 1 ]; then
+            echo "::error::No rate-limit keys in Redis — the store is not being used"
+            exit 1
+          fi
+          echo "✅ Rate limiting is Redis-backed"
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

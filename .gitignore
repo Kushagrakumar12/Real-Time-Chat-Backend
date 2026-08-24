@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+*.log
+
+/src/generated/prisma
+
+# Personal reference notes — design rationale, audit, interview prep
+NOTES.md
+
+# Personal deep-dive walkthrough — study notes, not public documentation
+PROJECT_REFERENCE.md
