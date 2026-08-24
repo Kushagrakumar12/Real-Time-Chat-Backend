@@ -104,7 +104,11 @@ jobs:
         # The image must at minimum start and refuse to boot without config.
         # A missing JWT_SECRET has to fail fast, not boot with a fallback.
         run: |
-          set -e
+          # pipefail is load-bearing: a pipeline's status is its LAST command's,
+          # and `tee` always succeeds. Without it the `if` below is always true,
+          # so this step reported "server started" even when the container had
+          # correctly exited 1 — a false failure that can never pass.
+          set -eo pipefail
           if docker run --rm -e DATABASE_URL=postgresql://x/y -e NODE_ENV=production \
                --entrypoint node chat-app:ci dist/server.js 2>&1 | tee /tmp/out; then
             echo "::error::Server started without JWT_SECRET — env validation is not failing fast"
